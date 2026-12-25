@@ -81,7 +81,7 @@ Original project: [EggDetection](https://github.com/harunozdemir/EggDetection), 
 
 Changed in this repository:
 
-- Eggs are tracked between frames, so one egg is no longer counted several times or missed.
+- Eggs are tracked between frames, so one egg lingering on the line is counted once.
 - Phone videos are no longer rotated by newer OpenCV versions, which crashed the original code.
 - The video source is an option instead of a fixed path, and `--no-gui` was added.
 - Frames are shown through PyQt5, because `cv2.imshow` clashes with it on Linux.
