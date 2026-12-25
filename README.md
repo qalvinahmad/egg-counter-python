@@ -118,3 +118,7 @@ Grading takes about 35 ms per 1080p frame on a 4-core cloud machine, so roughly 
 pip install pytest
 python -m pytest
 ```
+
+## License
+
+[MIT](LICENSE) for the source code and documentation. The sample files in `data/` are not covered.
