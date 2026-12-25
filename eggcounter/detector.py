@@ -33,8 +33,7 @@ class EggDetector:
         summits = self._summits(thickness, self.sensitivity * radius, spacing=1.3 * radius)
         return [(x, y) for x, y, height in summits if height < 1.8 * radius], thickness
 
-    @staticmethod
-    def _thickness(frame):
+    def _thickness(self, frame):
         """Distance of every bright pixel to the nearest dark one: highest in the middle of an egg."""
         lightness = cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)[:, :, 0], (5, 5), 0)
         _, bright = cv2.threshold(lightness, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
@@ -43,10 +42,30 @@ class EggDetector:
         eggs, belt = cv2.mean(lightness, bright)[0], cv2.mean(lightness, 255 - bright)[0]
         if eggs - belt < MIN_CONTRAST:
             return np.zeros(bright.shape, np.float32)
+        if self.egg_radius:
+            bright = self._without_marks(bright, self.egg_radius)
+        return cv2.GaussianBlur(self._depth(bright), (0, 0), 1.2)
+
+    @staticmethod
+    def _depth(bright):
         # A dark frame around the picture keeps eggs cut off by the edge from looking bigger.
         padded = cv2.copyMakeBorder(bright, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
-        distance = cv2.distanceTransform(padded, cv2.DIST_L2, 5)[1:-1, 1:-1]
-        return cv2.GaussianBlur(distance, (0, 0), 1.2)
+        return cv2.distanceTransform(padded, cv2.DIST_L2, 5)[1:-1, 1:-1]
+
+    def _without_marks(self, bright, radius):
+        """Fill the dark spots inside eggs, that is dirt and cracks: they would split an egg in two."""
+        count, labels, stats, middles = cv2.connectedComponentsWithStats(255 - bright, connectivity=4)
+        small = [i for i in range(1, count) if stats[i, cv2.CC_STAT_AREA] <= 0.45 * radius ** 2]
+        if not small:
+            return bright
+        # Gaps between touching eggs are small and dark too, but they have whole eggs close by on
+        # several sides. A mark that matters has none: it took away the middle of its own egg.
+        whole = np.array([(x, y) for x, y, _ in self._summits(self._depth(bright), 0.8 * radius, 1.3 * radius)])
+        wanted = np.zeros(count, bool)
+        for i in small:
+            away = np.hypot(*(whole - middles[i]).T) / radius if len(whole) else np.empty(0)
+            wanted[i] = (away < 1.45).sum() < 2 and (away < 1.75).sum() < 3
+        return np.where(wanted[labels], 255, bright).astype(np.uint8)
 
     @staticmethod
     def _summits(thickness, lowest, spacing):

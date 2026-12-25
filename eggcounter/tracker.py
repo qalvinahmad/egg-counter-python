@@ -1,5 +1,5 @@
 """Follows eggs along the belt and counts the ones that pass the line."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
@@ -13,6 +13,9 @@ class Egg:
     y: float
     passed: bool  # already beyond the line
     unseen: int = 0
+    looks: list = field(default_factory=list)  # what the shell looked like so far
+    looked_at: tuple = None  # where the egg was at the last look
+    verdict: object = None  # set when the egg is counted
 
 
 class BeltMotion:
@@ -55,6 +58,7 @@ class PassCounter:
         """
         centres: detected (x, y) positions; shift: belt movement since the last frame;
         reach: how far from its expected place an egg may be; is_past: (x, y) -> bool.
+        Returns the eggs that passed the line in this frame.
         """
         expected = [(egg.x + shift[0], egg.y + shift[1]) for egg in self.eggs]
         candidates = []
@@ -64,6 +68,7 @@ class PassCounter:
                 if gap <= reach:
                     candidates.append((gap, e, c))
 
+        crossed = []
         free_eggs, free_centres = set(range(len(self.eggs))), set(range(len(centres)))
         for _, e, c in sorted(candidates):
             if e in free_eggs and c in free_centres:
@@ -75,6 +80,7 @@ class PassCounter:
                 if not egg.passed and is_past(egg.x, egg.y):
                     egg.passed = True
                     self.count += 1
+                    crossed.append(egg)
 
         for e in free_eggs:
             egg = self.eggs[e]
@@ -82,3 +88,4 @@ class PassCounter:
             egg.unseen += 1
         self.eggs = [egg for egg in self.eggs if egg.unseen <= self.patience]
         self.eggs += [Egg(*centres[c], passed=is_past(*centres[c])) for c in sorted(free_centres)]
+        return crossed

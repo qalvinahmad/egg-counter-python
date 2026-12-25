@@ -1,12 +1,15 @@
-"""Desktop window: the video with its marks, and the running count beside it."""
-from PySide6.QtCore import QPointF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
-from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QMainWindow, QPushButton, QSlider,
+"""Desktop window: the video with its marks, and the running count and grades beside it."""
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import (QApplication, QGridLayout, QHBoxLayout, QLabel, QMainWindow, QPushButton, QSlider,
                                QVBoxLayout, QWidget)
 
+from .grading import CONDITIONS, GRADES, RADIUS, judge
 from .tracker import DIRECTIONS
 
 WAITING, COUNTED = QColor("#f2b134"), QColor("#3fae5a")
+CONDITION_COLOURS = {"clean": QColor("#3fae5a"), "dirty": QColor("#d9822b"), "cracked": QColor("#d64545")}
+PICTURE = 150  # side of the picture of the last marked egg
 
 
 class VideoView(QWidget):
@@ -46,12 +49,37 @@ class VideoView(QWidget):
             painter.drawLine(QPointF(0, along * height), QPointF(width, along * height))
 
         scale = width / counter.size[0]
+        if counter.grading:
+            self._draw_grades(painter, scale)
+            return
         dot = 0.3 * (counter.detector.egg_radius or 0) * scale
         painter.setPen(QPen(QColor("#1b2421"), 1.5))
         for egg in counter.passes.eggs:
             if egg.unseen == 0:
                 painter.setBrush(COUNTED if egg.passed else WAITING)
                 painter.drawEllipse(QPointF(egg.x * scale, egg.y * scale), dot, dot)
+
+    def _draw_grades(self, painter, scale):
+        """A coloured ring and the grade on every egg; dashed until the egg is counted."""
+        radius = (self.counter.detector.egg_radius or 0) * scale
+        font = QFont(self.font().family())
+        font.setPixelSize(max(9, round(0.42 * radius)))
+        font.setBold(True)
+        painter.setFont(font)
+        graded = [(egg, egg.verdict or judge(egg.looks)) for egg in self.counter.passes.eggs if not egg.unseen]
+        graded = [(egg, verdict, egg.x * scale, egg.y * scale) for egg, verdict in graded if verdict]
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for egg, verdict, x, y in graded:
+            colour = CONDITION_COLOURS[verdict.condition]
+            painter.setPen(QPen(colour, 2.5, Qt.PenStyle.SolidLine if egg.verdict else Qt.PenStyle.DashLine))
+            painter.drawEllipse(QPointF(x, y), 1.3 * radius, 1.3 * radius)
+        for _, verdict, x, y in graded:  # after all rings, so that none runs through a label
+            label = QRectF(x - 0.55 * radius, y - 1.62 * radius, 1.1 * radius, 0.62 * radius)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(CONDITION_COLOURS[verdict.condition])
+            painter.drawRoundedRect(label, 3, 3)
+            painter.setPen(QColor("white"))
+            painter.drawText(label, Qt.AlignmentFlag.AlignCenter, verdict.grade)
 
 
 class MainWindow(QMainWindow):
@@ -60,6 +88,7 @@ class MainWindow(QMainWindow):
         self.counter, self.source = counter, source
         self.setWindowTitle("Egg Counter - {}".format(name))
 
+        self._shown = None  # the verdict whose picture is in the side panel
         self.view = VideoView(counter)
         self.number = QLabel("0")
         self.number.setFont(QFont(self.font().family(), 56, QFont.Weight.Bold))
@@ -78,7 +107,10 @@ class MainWindow(QMainWindow):
         side.addWidget(QLabel("Eggs counted"))
         side.addWidget(self.number)
         side.addWidget(self.state)
-        side.addSpacing(24)
+        side.addSpacing(16)
+        if counter.grading:
+            side.addLayout(self._result_table())
+            side.addSpacing(16)
         side.addWidget(QLabel("Counting line"))
         side.addWidget(self.line)
         side.addWidget(QLabel("Smallest egg accepted"))
@@ -99,6 +131,41 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self._next)
         self.timer.start(15)
 
+    def _result_table(self):
+        table = QGridLayout()
+        self.results = {}
+        for column, names in enumerate((GRADES, CONDITIONS)):
+            for row, name in enumerate(names):
+                number = QLabel("0")
+                number.setAlignment(Qt.AlignmentFlag.AlignRight)
+                label = QLabel(name if name in GRADES else name.capitalize())
+                if name in CONDITIONS:
+                    label.setStyleSheet("color: {}; font-weight: bold".format(CONDITION_COLOURS[name].name()))
+                table.addWidget(label, row, 3 * column)
+                table.addWidget(number, row, 3 * column + 1)
+                self.results[name] = number
+        table.setColumnMinimumWidth(2, 16)
+        self.flagged = QLabel("No dirty or cracked egg yet")
+        self.flagged.setWordWrap(True)
+        self.flagged_picture = QLabel()
+        table.addWidget(self.flagged, 4, 0, 1, 5)
+        table.addWidget(self.flagged_picture, 5, 0, 1, 5)
+        return table
+
+    def _show_results(self):
+        for name, label in self.results.items():
+            label.setText(str(self.counter.grades[name] + self.counter.conditions[name]))
+        verdict = self.counter.last_flagged
+        if verdict is self._shown:
+            return
+        self._shown = verdict
+        middle, reach = verdict.picture.shape[0] // 2, int(1.6 * RADIUS)
+        picture = verdict.picture[middle - reach:middle + reach, middle - reach:middle + reach].copy()
+        image = QImage(picture.data, 2 * reach, 2 * reach, picture.strides[0], QImage.Format.Format_BGR888)
+        self.flagged_picture.setPixmap(QPixmap.fromImage(image).scaled(
+            PICTURE, PICTURE, mode=Qt.TransformationMode.SmoothTransformation))
+        self.flagged.setText("Last marked egg: {}, {}".format(verdict.grade, verdict.condition))
+
     def _next(self):
         ok, frame = self.source.read()
         if not ok:
@@ -108,6 +175,8 @@ class MainWindow(QMainWindow):
             return
         self.counter.feed(frame)
         self.number.setText(str(self.counter.count))
+        if self.counter.grading:
+            self._show_results()
         if self.counter.direction:
             self.state.setText("Belt moves {}".format(self.counter.direction))
         self.view.show_frame(frame)
