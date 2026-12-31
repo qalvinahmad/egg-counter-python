@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/images/logo.png" width="96" alt="Egg Counter icon" /></p>
+
 # Egg Counter
 
 A computer vision program in Python that counts and grades eggs on a moving conveyor belt, from a video file, camera or stream. Every egg gets a grade (AAA, AA, A or B) and a condition: clean, dirty or cracked. It learns the egg size and the belt direction by itself, so there is nothing to tune before the first run.
@@ -118,6 +120,11 @@ Grading takes about 35 ms per 1080p frame on a 4-core cloud machine, so roughly 
 pip install pytest
 python -m pytest
 ```
+
+## Documentation
+
+- [Documentation](docs/README.md): features, platforms and how to try it
+- [Changelog](CHANGELOG.md): what changed and when
 
 ## License
 
